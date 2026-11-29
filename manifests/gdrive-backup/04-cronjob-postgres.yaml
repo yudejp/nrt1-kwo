@@ -32,7 +32,7 @@ spec:
                 - name: tools
                   mountPath: /tools
             - name: copy-kubectl
-              image: alpine/kubectl:1.37.2
+              image: alpine/kubectl:1.37.3
               command: ["sh", "-c", "cp \"$(command -v kubectl)\" /tools/kubectl && chmod 755 /tools/kubectl"]
               volumeMounts:
                 - name: tools
