@@ -27,7 +27,7 @@ spec:
               mountPath: /tools
       containers:
         - name: navidrome
-          image: deluan/navidrome@sha256:38dc2727bfcfd5ede290f8ada114fc90368146f265ae4701ddddbcbe2a44ee52
+          image: deluan/navidrome@sha256:9e53a54af883627d7c4ca54a7a11c804e4b89844544eb715656fa93badce0ce4
           command: ["/bin/sh", "/etc/navidrome/start.sh"]
           env:
             - name: PATH
