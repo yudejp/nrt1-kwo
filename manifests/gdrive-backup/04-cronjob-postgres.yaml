@@ -39,7 +39,7 @@ spec:
                   mountPath: /tools
           containers:
             - name: backup
-              image: postgres:16
+              image: postgres:19
               command: ["/bin/bash", "/scripts/backup-postgres.sh"]
               envFrom:
                 - configMapRef:
