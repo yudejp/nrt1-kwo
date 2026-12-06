@@ -29,6 +29,8 @@ spec:
                   key: WEBUI_SECRET_KEY
             - name: UVICORN_WORKERS
               value: "1"
+            - name: AIOHTTP_CLIENT_SESSION_SSL
+              value: "false"
           volumeMounts:
             - name: data
               mountPath: /app/backend/data
