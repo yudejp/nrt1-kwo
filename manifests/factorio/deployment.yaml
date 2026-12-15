@@ -1,0 +1,87 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: factorio
+  namespace: factorio
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: factorio
+  template:
+    metadata:
+      labels:
+        app: factorio
+    spec:
+      # hostNetwork: true によりノードのネットワークスタックを直接使用する。
+      # Flannel/iptables の余計な SNAT レイヤーを省くことで、
+      # Factorio 公式 UDP NAT パンチング (34197/udp) の成功率を高め、
+      # LAN 内からの直接発見・接続も安定させる。
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: factorio
+          image: factoriotools/factorio:stable
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              mkdir -p /factorio/config
+              jq \
+                '.username = (env.FACTORIO_USERNAME // .username) | .token = (env.FACTORIO_TOKEN // .token)' \
+                /etc/factorio/server-settings.template.json > /factorio/config/server-settings.json.tmp
+              mv /factorio/config/server-settings.json.tmp /factorio/config/server-settings.json
+              exec /docker-entrypoint.sh
+          ports:
+            - name: game
+              containerPort: 34197
+              protocol: UDP
+            - name: rcon
+              containerPort: 27015
+              protocol: TCP
+          env:
+            - name: TZ
+              value: Asia/Tokyo
+            - name: LOAD_LATEST_SAVE
+              value: "true"
+            - name: UPDATE_MODS_ON_START
+              value: "false"
+            # Space Age DLC を使う場合は "true" に変更
+            - name: DLC_SPACE_AGE
+              value: "false"
+            - name: FACTORIO_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: factorio-credentials
+                  key: username
+            - name: FACTORIO_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: factorio-credentials
+                  key: token
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1Gi
+            limits:
+              cpu: "4"
+              memory: 4Gi
+          volumeMounts:
+            - name: data
+              mountPath: /factorio
+            - name: config-template
+              mountPath: /etc/factorio
+              readOnly: true
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: factorio-data
+        - name: config-template
+          configMap:
+            name: factorio-config
+            defaultMode: 0444
