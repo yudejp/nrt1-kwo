@@ -27,7 +27,7 @@ spec:
           initContainers:
             - name: copy-rclone
               image: rclone/rclone:1.76.1
-              command: ["sh", "-c", "cp \"$(command -v rclone)\" /tools/rclone && chmod 755 /tools/rclone"]
+              command: ["sh", "-c", "cp \"$(command -v rclone)\" /tools/rclone && chmod 755 /tools/rclone && cp -L /etc/ssl/certs/ca-certificates.crt /tools/ca-certificates.crt && chmod 644 /tools/ca-certificates.crt"]
               volumeMounts:
                 - name: tools
                   mountPath: /tools
@@ -47,6 +47,8 @@ spec:
               env:
                 - name: PATH
                   value: "/tools:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+                - name: SSL_CERT_FILE
+                  value: "/tools/ca-certificates.crt"
                 - name: BACKUP_SCHEDULE
                   value: "daily"
                 - name: RETENTION_COUNT
