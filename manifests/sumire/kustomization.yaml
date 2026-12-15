@@ -40,7 +40,7 @@ configMapGenerator:
       - persona.md
       - facts.txt
 
-# Built from 254c19d and verified by CI 49430459963.
+# Built from 86b064a and verified by CI 49528121167.
 images:
   - name: ghcr.io/yude/sumire
-    digest: sha256:990ca60f3005689dde234d91c8718d60cd328222b8d16c66fc57ae5b5d1daa8f
+    digest: sha256:f3aa9a32510340cfe09bdd0e582f0c4afe32d1f5b4c19167fda7feee8a53f23e
