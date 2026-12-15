@@ -1,0 +1,11 @@
+# Reference for `ansible-vault create manifests/sumire/vault-strata.yml`.
+# Fill the Strata API key inside the Vault editor. Do not save a plaintext vault-strata.yml.
+strata_secret_manifest:
+  apiVersion: v1
+  kind: Secret
+  metadata:
+    name: sumire-strata
+    namespace: sumire
+  type: Opaque
+  stringData:
+    api-key: ""

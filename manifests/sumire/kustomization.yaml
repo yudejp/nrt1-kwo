@@ -4,20 +4,10 @@ resources:
   - namespace.yaml
   - deployment.yaml
   - pvc.yaml
-  - pvc-antigravity.yaml
   - service.yaml
   - cloudflare-ingress.yaml
   - sealedsecret.yaml
-  - sealedsecret-groq.yaml
-  # - sealedsecret-gemini.yaml # Optional: playbooks/seal-sumire-gemini-secret.yaml
-
-patches:
-  - target:
-      group: apps
-      version: v1
-      kind: Deployment
-      name: sumire
-    path: patch-antigravity.yaml
+  - sealedsecret-strata.yaml
 
 labels:
   - includeSelectors: true
@@ -29,11 +19,12 @@ configMapGenerator:
     namespace: sumire
     literals:
       - MISSKEY_URL=https://misskey.y2e.org
-      - LLM_MODEL=antigravity/gemini-4-neon-high
+      - STRATA_URL=http://m6.tail5b1c5.ts.net:8080
+      - STRATA_INSECURE_SKIP_VERIFY=false
+      - LLM_MODEL=
       - LLM_FALLBACK_MODELS=
-      - GROQ_FREE_TIER_CONFIRMED=true
-      - ANTIGRAVITY_AGENT=
-      - ANTIGRAVITY_EFFORT=
+      - HISTORY_LIMIT=40
+      - HISTORY_MAX_CHARS=32000
       - DRY_RUN=false
       - POLL_INTERVAL=15s
       - GENERATE_TIMEOUT=3m
@@ -43,28 +34,13 @@ configMapGenerator:
       - DAILY_AT=20:00
       - DAILY_MIN_NOTES=3
       - DAILY_MIN_AUTHORS=2
-  - name: sumire-opencode-config
+  - name: sumire-prompt
     namespace: sumire
     files:
-      - opencode/opencode.json
-      - opencode/quota-pool.mjs
-      - opencode/package.json
-      - opencode/persona.md
-  - name: sumire-workspace
-    namespace: sumire
-    files:
-      - opencode/facts.txt
-  - name: sumire-antigravity-workspace
-    namespace: sumire
-    files:
-      - AGENTS.md=opencode/persona.md
-      - facts.txt=opencode/facts.txt
+      - persona.md
+      - facts.txt
 
-# All images were built from 13ebbaa and verified by CI 45751474783.
+# Pin to the verified digest after CI publishes the Strata-based ghcr.io/yude/sumire image.
 images:
   - name: ghcr.io/yude/sumire
-    digest: sha256:d4a17e58dbbcad21e25810603529703366c6a2c989e31b3ae9dc16e9b3366a1e
-  - name: ghcr.io/yude/sumire-opencode
-    digest: sha256:8fdf1c20790f2121d4ab429ba6c85fdf76d6c817b986fb1286539328f3c42c84
-  - name: ghcr.io/yude/sumire-antigravity
-    digest: sha256:28a50ef4129462367ad59c4e1b7612e869b4732f4a7463e772e0df4826388352
+    newTag: main
