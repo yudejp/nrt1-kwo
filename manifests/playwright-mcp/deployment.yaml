@@ -1,0 +1,64 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: playwright-mcp
+  namespace: default
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: playwright-mcp
+  template:
+    metadata:
+      labels:
+        app: playwright-mcp
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: playwright-mcp
+          image: mcr.microsoft.com/playwright/mcp:v0.0.88
+          imagePullPolicy: IfNotPresent
+          args:
+            - --headless
+            - --no-sandbox
+            - --host
+            - 0.0.0.0
+            - --port
+            - "8931"
+            - --allowed-hosts
+            - "*"
+          env:
+            - name: TZ
+              value: Asia/Tokyo
+          ports:
+            - name: mcp
+              containerPort: 8931
+              protocol: TCP
+          startupProbe:
+            tcpSocket:
+              port: mcp
+            periodSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            tcpSocket:
+              port: mcp
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: mcp
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "2"
+              memory: 2Gi
+          volumeMounts:
+            - name: dshm
+              mountPath: /dev/shm
+      volumes:
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 512Mi

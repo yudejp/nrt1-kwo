@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: deepseek-harness
+  namespace: default
+spec:
+  selector:
+    app: deepseek-harness
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

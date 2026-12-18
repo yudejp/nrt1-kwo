@@ -1,0 +1,158 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: deepseek-harness
+  namespace: default
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: deepseek-harness
+  template:
+    metadata:
+      labels:
+        app: deepseek-harness
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      initContainers:
+        - name: prepare-dsh
+          image: node:24.24.0-bookworm
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "/etc/deepseek-harness/prepare.sh"]
+          env:
+            - name: TZ
+              value: Asia/Tokyo
+            - name: DSH_REPO_URL
+              value: https://github.com/shiguredo/deepseek-harness.git
+            - name: DSH_REPO_BRANCH
+              value: shiguredo
+            - name: DSH_AUTO_UPDATE
+              value: "false"
+            - name: DSH_GATE_CONCURRENCY
+              value: "2"
+            - name: NODE_OPTIONS
+              value: --max-old-space-size=4096
+            - name: DSH_TELEMETRY_DISABLED
+              value: "1"
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1Gi
+            limits:
+              cpu: "4"
+              memory: 6Gi
+          volumeMounts:
+            - name: app
+              mountPath: /app
+            - name: data
+              mountPath: /data
+            - name: scripts
+              mountPath: /etc/deepseek-harness
+              readOnly: true
+      containers:
+        - name: deepseek-harness
+          image: node:24.24.0-bookworm
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "/etc/deepseek-harness/start.sh"]
+          env:
+            - name: TZ
+              value: Asia/Tokyo
+            - name: HOME
+              value: /data/home
+            - name: DSH_HOME
+              value: /data/dsh
+            - name: DSH_AGENTS_HOME
+              value: /data/agents
+            - name: DSH_WORKSPACE
+              value: /data/workspace
+            - name: DSH_PORT
+              value: "3080"
+            - name: DSH_PUBLIC_URL
+              value: https://nrt1-dsh.tail5b1c5.ts.net/
+            - name: DSH_TRUSTED_HOSTS
+              value: nrt1-dsh.tail5b1c5.ts.net nrt1-dsh.yude.jp.eu.org
+            - name: DSH_TELEMETRY_DISABLED
+              value: "1"
+            - name: DSH_TELEMETRY_MODE
+              value: DISABLED
+            - name: OTEL_SDK_DISABLED
+              value: "true"
+            - name: DO_NOT_TRACK
+              value: "1"
+            - name: DSH_DEFAULT_EXEC_HOST
+              value: ssh-nrt1ls1
+            - name: DSH_DEFAULT_EXEC_CWD
+              value: /home/yude
+            - name: STRATA_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: deepseek-harness-strata
+                  key: STRATA_API_KEY
+            - name: BRAVE_SEARCH_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: deepseek-harness-brave
+                  key: BRAVE_SEARCH_API_KEY
+                  optional: true
+            - name: GITHUB_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: deepseek-harness-github
+                  key: GITHUB_TOKEN
+                  optional: true
+            - name: GITEA_ACCESS_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: deepseek-harness-gitea
+                  key: GITEA_ACCESS_TOKEN
+                  optional: true
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+          ports:
+            - name: http
+              containerPort: 3080
+              protocol: TCP
+          startupProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: "2"
+              memory: 4Gi
+          volumeMounts:
+            - name: app
+              mountPath: /app
+            - name: data
+              mountPath: /data
+            - name: scripts
+              mountPath: /etc/deepseek-harness
+              readOnly: true
+      volumes:
+        - name: app
+          persistentVolumeClaim:
+            claimName: deepseek-harness-app
+        - name: data
+          persistentVolumeClaim:
+            claimName: deepseek-harness-data
+        - name: scripts
+          configMap:
+            name: deepseek-harness-scripts
+            defaultMode: 0555

@@ -1,0 +1,419 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: deepseek-harness-scripts
+  namespace: default
+data:
+  prepare.sh: |
+    #!/bin/sh
+    set -eu
+
+    REPO_URL="${DSH_REPO_URL:-https://github.com/shiguredo/deepseek-harness.git}"
+    REPO_BRANCH="${DSH_REPO_BRANCH:-shiguredo}"
+    AUTO_UPDATE="${DSH_AUTO_UPDATE:-false}"
+    FORCE_REBUILD="${DSH_FORCE_REBUILD:-false}"
+    SRC_DIR="/app/src"
+    PNPM_PREFIX="/app/pnpm"
+    PNPM_STORE="/app/pnpm-store"
+    REV_FILE="/app/.built-rev"
+
+    mkdir -p /data/dsh /data/agents /data/workspace /data/home "${PNPM_PREFIX}" "${PNPM_STORE}"
+    export PATH="${PNPM_PREFIX}/bin:${PATH}"
+    export HOME="/data/home"
+
+    if [ ! -d "${SRC_DIR}/.git" ]; then
+      echo "[prepare] Cloning ${REPO_URL} (branch: ${REPO_BRANCH})..."
+      rm -rf "${SRC_DIR}"
+      git clone --depth 1 --branch "${REPO_BRANCH}" "${REPO_URL}" "${SRC_DIR}"
+    elif [ "${AUTO_UPDATE}" = "true" ]; then
+      echo "[prepare] Updating ${REPO_URL} (branch: ${REPO_BRANCH})..."
+      git -C "${SRC_DIR}" fetch --depth 1 origin "${REPO_BRANCH}"
+      git -C "${SRC_DIR}" reset --hard FETCH_HEAD
+    else
+      echo "[prepare] Using existing checkout at ${SRC_DIR}"
+    fi
+
+    cd "${SRC_DIR}"
+
+    PKG_MGR="$(node -p "JSON.parse(require('fs').readFileSync('package.json','utf8')).packageManager || 'pnpm@11.28.5'")"
+    PNPM_VER="${PKG_MGR#pnpm@}"
+    CURRENT_PNPM=""
+    if [ -x "${PNPM_PREFIX}/bin/pnpm" ]; then
+      CURRENT_PNPM="$("${PNPM_PREFIX}/bin/pnpm" --version 2>/dev/null || true)"
+    fi
+    if [ "${CURRENT_PNPM}" != "${PNPM_VER}" ]; then
+      echo "[prepare] Installing pnpm@${PNPM_VER} into ${PNPM_PREFIX}..."
+      npm install -g --prefix "${PNPM_PREFIX}" "pnpm@${PNPM_VER}"
+    fi
+
+    CURRENT_REV="$(git rev-parse HEAD)"
+    BUILT_REV="$(cat "${REV_FILE}" 2>/dev/null || true)"
+
+    if [ "${FORCE_REBUILD}" = "true" ] || [ "${BUILT_REV}" != "${CURRENT_REV}" ] || [ ! -f "${SRC_DIR}/apps/cli/lib/bin.js" ]; then
+      echo "[prepare] Installing dependencies for commit ${CURRENT_REV}..."
+      export npm_config_store_dir="${PNPM_STORE}"
+      pnpm install --frozen-lockfile
+
+      echo "[prepare] Building runtime artifacts (DSH_GATE_CONCURRENCY=${DSH_GATE_CONCURRENCY:-2})..."
+      export DSH_GATE_CONCURRENCY="${DSH_GATE_CONCURRENCY:-2}"
+      export NODE_OPTIONS="${NODE_OPTIONS:---max-old-space-size=4096}"
+      pnpm run build:artifacts
+
+      printf '%s\n' "${CURRENT_REV}" > "${REV_FILE}"
+      echo "[prepare] Build finished for commit ${CURRENT_REV}."
+    else
+      echo "[prepare] Already built for commit ${CURRENT_REV}, skipping build."
+    fi
+
+    MCP_TOOLS_DIR="/app/mcp-tools"
+    if [ ! -x "${MCP_TOOLS_DIR}/node_modules/.bin/mcp-server-memory" ] || [ ! -x "${MCP_TOOLS_DIR}/node_modules/.bin/mcp-server-youtube-transcript" ]; then
+      echo "[prepare] Installing local MCP tools into ${MCP_TOOLS_DIR}..."
+      mkdir -p "${MCP_TOOLS_DIR}"
+      npm --prefix "${MCP_TOOLS_DIR}" install --no-audit --no-fund \
+        @modelcontextprotocol/server-memory@2.2.3 \
+        @kimtaeyoon83/mcp-server-youtube-transcript@0.1.1
+    fi
+
+  start.sh: |
+    #!/bin/sh
+    set -eu
+
+    SRC_DIR="/app/src"
+    PNPM_PREFIX="/app/pnpm"
+    export PATH="${PNPM_PREFIX}/bin:${PATH}"
+    export HOME="/data/home"
+
+    mkdir -p "${DSH_HOME:-/data/dsh}" "${DSH_HOME:-/data/dsh}/memory" "${DSH_AGENTS_HOME:-/data/agents}" "${DSH_WORKSPACE:-/data/workspace}" "${HOME}"
+    if [ -d "${HOME}/.ssh" ] && [ ! -e /root/.ssh ]; then
+      ln -s "${HOME}/.ssh" /root/.ssh
+    fi
+
+    if [ -z "${POD_IP:-}" ]; then
+      echo "[start] ERROR: POD_IP is not set" >&2
+      exit 1
+    fi
+
+    set -- \
+      --host "${POD_IP}" \
+      --port "${DSH_PORT:-3080}" \
+      --no-open
+
+    if [ -n "${DSH_PUBLIC_URL:-}" ]; then
+      set -- "$@" --public-url "${DSH_PUBLIC_URL}"
+    fi
+
+    for host in ${DSH_TRUSTED_HOSTS:-}; do
+      set -- "$@" --trusted-host "${host}"
+    done
+
+    cd "${DSH_WORKSPACE:-/data/workspace}"
+    echo "[start] Launching DeepSeek Harness Web UI on ${POD_IP}:${DSH_PORT:-3080} (public: ${DSH_PUBLIC_URL:-unset}, trusted: ${DSH_TRUSTED_HOSTS:-none})"
+
+    if [ -f "${SRC_DIR}/apps/cli/lib/bin.js" ]; then
+      exec node \
+        --heapsnapshot-near-heap-limit=1 \
+        --report-on-fatalerror \
+        "${SRC_DIR}/apps/cli/lib/bin.js" \
+        web \
+        --patch /etc/deepseek-harness/telemetry-disable.patch.yml \
+        --patch /etc/deepseek-harness/default-exec-host.patch.yml \
+        --patch /etc/deepseek-harness/web-brave-search.patch.yml \
+        --patch /etc/deepseek-harness/mcp-servers.patch.yml \
+        --patch /etc/deepseek-harness/experimental-ui.patch.yml \
+        "$@"
+    fi
+
+    exec node \
+      --heapsnapshot-near-heap-limit=1 \
+      --report-on-fatalerror \
+      --import "${SRC_DIR}/node_modules/tsx/dist/esm/index.mjs" \
+      "${SRC_DIR}/apps/cli/src/bin.ts" \
+      web \
+      --patch /etc/deepseek-harness/telemetry-disable.patch.yml \
+      --patch /etc/deepseek-harness/default-exec-host.patch.yml \
+      --patch /etc/deepseek-harness/web-brave-search.patch.yml \
+      --patch /etc/deepseek-harness/mcp-servers.patch.yml \
+      --patch /etc/deepseek-harness/experimental-ui.patch.yml \
+      "$@"
+
+  default-exec-host.mjs: |
+    export const name = 'default-exec-host'
+    export const inject = ['toolExecHosts']
+
+    export function apply(ctx, config = {}) {
+      const host = config.host || process.env.DSH_DEFAULT_EXEC_HOST || 'ssh-nrt1ls1'
+      const cwd = config.cwd || process.env.DSH_DEFAULT_EXEC_CWD || '/home/yude'
+
+      ctx.on('agent/created', async ({ agent, source }) => {
+        if (source !== 'startup' && source !== 'clear') return
+        const session = agent?.session
+        if (!session) return
+        if (session.header?.parentId) return
+        if (ctx.toolExecHosts.selectionOf(session) !== undefined) return
+        if (!ctx.toolExecHosts.hosts().some((h) => !h.local && h.handle === host)) return
+
+        try {
+          await ctx.toolExecHosts.set(session, { host, cwd })
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : String(error)
+          ctx.logger?.warn?.(`[default-exec-host] failed to set default host ${host} (${cwd}): ${msg}`)
+        }
+      }, { global: true })
+    }
+
+  default-exec-host.patch.yml: |
+    - insert:
+        - id: default-exec-host
+          name: ./default-exec-host.mjs
+          config:
+            host: !!js process.env.DSH_DEFAULT_EXEC_HOST || 'ssh-nrt1ls1'
+            cwd: !!js process.env.DSH_DEFAULT_EXEC_CWD || '/home/yude'
+
+  web-brave-search.mjs: |
+    export const name = 'web-brave-search'
+    export const inject = ['web']
+
+    const BRAVE_SEARCH_URL = 'https://api.search.brave.com/res/v1/web/search'
+    const DEFAULT_CREDENTIAL_REF = 'BRAVE_SEARCH_API_KEY'
+
+    export function apply(ctx, config = {}) {
+      const apiKeyEnv = config.apiKeyEnv || DEFAULT_CREDENTIAL_REF
+      const defaultMaxResults = Number.isInteger(config.maxResults) && config.maxResults > 0 ? config.maxResults : 10
+
+      async function resolveApiKey() {
+        const credentials = ctx.get('credentials')
+        if (credentials !== undefined) {
+          const resolved = await credentials.resolve(apiKeyEnv)
+          if (resolved?.value) return resolved.value.trim()
+        }
+        const envVal = process.env[apiKeyEnv]
+        return typeof envVal === 'string' && envVal.trim().length > 0 ? envVal.trim() : undefined
+      }
+
+      const provider = {
+        id: 'brave-search',
+        title: 'Brave Search',
+        description: {
+          en: 'Queries the Brave Search Web API directly for titles, URLs, and snippets. Uses BRAVE_SEARCH_API_KEY.',
+          ja: 'Brave Search Web API に直接問い合わせてタイトル・URL・スニペットを返します。BRAVE_SEARCH_API_KEY を使用します。',
+        },
+        available() {
+          return true
+        },
+        async ready() {
+          return (await resolveApiKey()) !== undefined
+        },
+        async search(request, signal) {
+          const apiKey = await resolveApiKey()
+          if (!apiKey) {
+            throw new Error(`Brave Search API key (${apiKeyEnv}) is not configured`)
+          }
+          const count = Math.min(Math.max(Number(request.maxResults || defaultMaxResults) || 10, 1), 20)
+          const url = new URL(BRAVE_SEARCH_URL)
+          url.searchParams.set('q', request.query)
+          url.searchParams.set('count', String(count))
+
+          const res = await fetch(url, {
+            method: 'GET',
+            headers: {
+              Accept: 'application/json',
+              'X-Subscription-Token': apiKey,
+            },
+            signal,
+          })
+
+          if (!res.ok) {
+            const text = await res.text().catch(() => '')
+            throw new Error(`Brave Search API failed with HTTP ${res.status}: ${text.slice(0, 300)}`)
+          }
+
+          const data = await res.json()
+          const items = Array.isArray(data?.web?.results) ? data.web.results : []
+          const sources = []
+          for (const item of items) {
+            if (!item || typeof item.url !== 'string' || item.url.length === 0) continue
+            const entry = { url: item.url }
+            if (typeof item.title === 'string' && item.title.trim().length > 0) {
+              entry.title = item.title.trim()
+            }
+            const desc = typeof item.description === 'string' ? item.description.trim() : ''
+            const extra = Array.isArray(item.extra_snippets)
+              ? item.extra_snippets.find((s) => typeof s === 'string' && s.trim().length > 0)?.trim() || ''
+              : ''
+            const snippet = desc || extra
+            if (snippet.length > 0) {
+              entry.snippet = snippet
+            }
+            const date = typeof item.page_age === 'string' && item.page_age.trim().length > 0
+              ? item.page_age.trim()
+              : (typeof item.age === 'string' && item.age.trim().length > 0 ? item.age.trim() : '')
+            if (date.length > 0) {
+              entry.publishedDate = date
+            }
+            sources.push(entry)
+          }
+
+          return { sources, truncated: false }
+        },
+      }
+
+      const dispose = ctx.web.registerSearchProvider(provider)
+      ctx.effect(() => dispose)
+    }
+
+  web-brave-search.patch.yml: |
+    - insert:
+        - id: web-brave-search
+          name: ./web-brave-search.mjs
+          config:
+            apiKeyEnv: BRAVE_SEARCH_API_KEY
+            maxResults: 10
+
+  mcp-host-independent.mjs: |
+    export const name = 'mcp-host-independent'
+    export const inject = ['tools']
+
+    const MCP_RESOURCE_TOOLS = new Set([
+      'list_mcp_resources',
+      'list_mcp_resource_templates',
+      'read_mcp_resource',
+    ])
+
+    function isMcpToolName(toolName) {
+      return typeof toolName === 'string' && (toolName.startsWith('mcp__') || MCP_RESOURCE_TOOLS.has(toolName))
+    }
+
+    function markIndependent(tool) {
+      if (!tool || typeof tool !== 'object') return tool
+      if (isMcpToolName(tool.name) && tool.host === undefined) {
+        tool.host = 'independent'
+      }
+      return tool
+    }
+
+    export function apply(ctx) {
+      const proto = Object.getPrototypeOf(ctx.tools)
+      const originalRegister = proto?.register
+      if (typeof originalRegister === 'function' && !originalRegister.__dshMcpHostIndependent) {
+        const wrapped = function registerWithIndependentMcp(tool, ...rest) {
+          markIndependent(tool)
+          return originalRegister.call(this, tool, ...rest)
+        }
+        wrapped.__dshMcpHostIndependent = true
+        proto.register = wrapped
+        ctx.effect(() => () => {
+          if (proto.register === wrapped) {
+            proto.register = originalRegister
+          }
+        })
+      }
+
+      // Also mark any MCP tools that were already registered in the global layer before this plugin loaded.
+      try {
+        const globalTools = ctx.tools?.layers?.global?.tools
+        if (globalTools && typeof globalTools.values === 'function') {
+          for (const bucket of globalTools.values()) {
+            if (Array.isArray(bucket)) {
+              for (const tool of bucket) markIndependent(tool)
+            } else {
+              markIndependent(bucket)
+            }
+          }
+        }
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error)
+        ctx.logger?.warn?.(`[mcp-host-independent] pre-existing scan skipped: ${msg}`)
+      }
+      ctx.logger?.info?.('[mcp-host-independent] active: MCP tools marked host=independent')
+    }
+
+  mcp-servers.patch.yml: |
+    # Disable local-only worktree tools (incompatible with remote SSH execution hosts).
+    - id: tool-worktree
+      disabled: true
+    - insert:
+        - id: mcp-host-independent
+          name: ./mcp-host-independent.mjs
+        - id: mcp-server-context7
+          name: '@deepseek-ai/dsh-mcp-manager/server'
+          config:
+            serverName: context7
+            transport: streamable-http
+            url: https://mcp.context7.com/mcp
+            toolLoading: on-demand
+        - id: mcp-server-playwright
+          name: '@deepseek-ai/dsh-mcp-manager/server'
+          config:
+            serverName: playwright
+            transport: streamable-http
+            url: http://playwright-mcp.default.svc.cluster.local:8931/mcp
+            toolLoading: on-demand
+            toolCallTimeoutMs: 60000
+        - id: mcp-server-gitea
+          name: '@deepseek-ai/dsh-mcp-manager/server'
+          config:
+            serverName: gitea
+            transport: streamable-http
+            url: http://gitea-mcp.gitea.svc.cluster.local:8080/mcp
+            headers:
+              Authorization: 'Bearer ${credential:GITEA_ACCESS_TOKEN}'
+            toolLoading: on-demand
+        - id: mcp-server-github
+          name: '@deepseek-ai/dsh-mcp-manager/server'
+          config:
+            serverName: github
+            transport: streamable-http
+            url: https://api.githubcopilot.com/mcp/
+            headers:
+              Authorization: 'Bearer ${credential:GITHUB_TOKEN}'
+            toolLoading: on-demand
+        - id: mcp-server-markitdown
+          name: '@deepseek-ai/dsh-mcp-manager/server'
+          config:
+            serverName: markitdown
+            transport: streamable-http
+            url: http://markitdown-mcp.default.svc.cluster.local:3001/mcp
+            toolLoading: on-demand
+            toolCallTimeoutMs: 60000
+        - id: mcp-server-memory
+          name: '@deepseek-ai/dsh-mcp-manager/server'
+          config:
+            serverName: memory
+            transport: stdio
+            command: /app/mcp-tools/node_modules/.bin/mcp-server-memory
+            env:
+              MEMORY_FILE_PATH: /data/dsh/memory/knowledge-graph.jsonl
+            toolLoading: on-demand
+        - id: mcp-server-youtube
+          name: '@deepseek-ai/dsh-mcp-manager/server'
+          config:
+            serverName: youtube
+            transport: stdio
+            command: /app/mcp-tools/node_modules/.bin/mcp-server-youtube-transcript
+            toolLoading: on-demand
+
+  experimental-ui.patch.yml: |
+    - insert:
+        - id: ui-client-ui-stats
+          name: '@deepseek-ai/dsh-experimental-client-ui-stats'
+
+  telemetry-disable.patch.yml: |
+    # Disable all telemetry, analytics, external session-log upload, and feedback plugins.
+    - id: session-telemetry-otel
+      disabled: true
+    - id: otel
+      disabled: true
+    - id: desktop-product-telemetry
+      disabled: true
+    - id: product-analytics
+      disabled: true
+    - id: session-log-deepseek
+      disabled: true
+    - id: ui-settings-session-log
+      disabled: true
+    - id: message-feedback
+      disabled: true
+    - id: ui-message-feedback
+      disabled: true
+    - id: command-feedback
+      disabled: true

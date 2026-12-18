@@ -1,0 +1,62 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gitea-mcp
+  namespace: gitea
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: gitea-mcp
+  template:
+    metadata:
+      labels:
+        app: gitea-mcp
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: gitea-mcp
+          image: gitea/gitea-mcp-server:1.14.0@sha256:56c682920265fd5edec3c8ea46bf8a6e30afe13084159f5a2c5a8f0f46874dc5
+          imagePullPolicy: IfNotPresent
+          command:
+            - /app/gitea-mcp
+          args:
+            - -t
+            - http
+            - --port
+            - "8080"
+          env:
+            - name: TZ
+              value: Asia/Tokyo
+            - name: GITEA_HOST
+              value: http://gitea-service.gitea.svc.cluster.local:3000
+            - name: GITEA_ACCESS_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: gitea-mcp-token
+                  key: GITEA_ACCESS_TOKEN
+                  optional: true
+          ports:
+            - name: mcp
+              containerPort: 8080
+              protocol: TCP
+          startupProbe:
+            tcpSocket:
+              port: mcp
+            periodSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            tcpSocket:
+              port: mcp
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: mcp
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
