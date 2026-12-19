@@ -1,0 +1,24 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fluxer-config
+  namespace: fluxer
+data:
+  FLUXER_DOMAIN: "flx.y2e.org"
+  FLUXER_EDGE_MODE: "tunnel"
+  FLUXER_EDGE_TRUSTED_PROXIES: "private_ranges"
+
+  # 音声・ビデオ通話 (LiveKit + ExpressTURN)
+  # TURN サーバー設定 (FLUXER_LIVEKIT_TURN_SERVERS) は fluxer-turn Secret で管理
+  FLUXER_LIVEKIT_ENABLED: "true"
+
+  # 外部 S3 互換オブジェクトストレージ (Backblaze B2)
+  # クレデンシャル (FLUXER_S3_ACCESS_KEY / FLUXER_S3_SECRET_KEY) は fluxer-s3 Secret で管理
+  FLUXER_STORAGE_BACKEND: "s3"
+  FLUXER_S3_ENDPOINT: "https://s3.us-west-004.backblazeb2.com"
+  FLUXER_S3_REGION: "us-west-004"
+  FLUXER_S3_FORCE_PATH_STYLE: "true"
+  FLUXER_S3_BUCKET_CDN: "flx-y2e-org"
+  FLUXER_S3_BUCKET_UPLOADS: "flx-y2e-org-uploads"
+  FLUXER_S3_BUCKET_REPORTS: "flx-y2e-org-reports"
+  FLUXER_S3_BUCKET_HARVESTS: "flx-y2e-org-harvests"
