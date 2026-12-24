@@ -30,7 +30,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: fluxer
-          image: ghcr.io/fluxerapp/fluxer:2026.1218.161330
+          image: ghcr.io/fluxerapp/fluxer:2026.1223.200053
           imagePullPolicy: IfNotPresent
           envFrom:
             - configMapRef:
