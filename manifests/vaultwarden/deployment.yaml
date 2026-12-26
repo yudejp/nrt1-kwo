@@ -28,7 +28,7 @@ spec:
       automountServiceAccountToken: false
       containers:
         - name: vaultwarden
-          image: docker.io/vaultwarden/server:1.37.5
+          image: docker.io/vaultwarden/server:1.38.0
           imagePullPolicy: IfNotPresent
           envFrom:
             - configMapRef:
