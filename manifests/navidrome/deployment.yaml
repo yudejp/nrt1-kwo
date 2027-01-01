@@ -38,7 +38,7 @@ spec:
               value: /data
             - name: ND_CONFIGFILE
               value: /data/navidrome.toml
-            - name: ND_SCANSCHEDULE
+            - name: ND_SCANNER_SCHEDULE
               value: 1h
             - name: ND_SESSIONTIMEOUT
               value: 24h
